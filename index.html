@@ -1,0 +1,1453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Door Test — Emanuele Andreoli Decision Engine</title>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --netflix-red: #E50914;
+    --netflix-red-dark: #B20710;
+    --netflix-black: #141414;
+    --netflix-dark: #1A1A1A;
+    --netflix-card: #222222;
+    --netflix-card-hover: #2A2A2A;
+    --netflix-border: #333333;
+    --netflix-gray: #808080;
+    --netflix-light-gray: #B3B3B3;
+    --netflix-white: #FFFFFF;
+    --netflix-text: #E5E5E5;
+    --iterate-color: #46D369;
+    --calibrate-color: #F5C518;
+    --deliberate-color: #E87C03;
+    --pause-color: #E50914;
+    --font-display: 'Bebas Neue', sans-serif;
+    --font-body: 'DM Sans', sans-serif;
+  }
+
+  body {
+    font-family: var(--font-body);
+    background: var(--netflix-black);
+    color: var(--netflix-text);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: var(--netflix-black); }
+  ::-webkit-scrollbar-thumb { background: var(--netflix-border); border-radius: 3px; }
+
+  /* Animations */
+  @keyframes fadeInUp {
+    from { opacity: 0; transform: translateY(30px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes slideInLeft {
+    from { opacity: 0; transform: translateX(-40px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes pulseGlow {
+    0%, 100% { box-shadow: 0 0 20px rgba(229,9,20,0.3); }
+    50% { box-shadow: 0 0 40px rgba(229,9,20,0.6); }
+  }
+  @keyframes barFill {
+    from { width: 0; }
+  }
+  @keyframes scoreReveal {
+    from { opacity: 0; transform: scale(0.5); }
+    to { opacity: 1; transform: scale(1); }
+  }
+  @keyframes scanline {
+    0% { top: -10%; }
+    100% { top: 110%; }
+  }
+
+  .fade-in-up { animation: fadeInUp 0.6s ease forwards; }
+  .fade-in { animation: fadeIn 0.5s ease forwards; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+// ─── CONSTANTS ───
+const PILLAR_CONFIG = [
+  {
+    id: 'door_type',
+    label: 'Door Type',
+    shortLabel: 'DOOR',
+    icon: '🚪',
+    description: 'Is this decision reversible or irreversible?',
+    questions: [
+      {
+        text: 'If this decision proves wrong in 90 days, what does reversal require?',
+        subtext: 'Think about the real cost of undoing this — not just financial, but relational, operational, reputational.',
+        options: [
+          { label: 'Trivial to reverse — minimal cost, no dependencies affected', value: 4 },
+          { label: 'Moderate effort — some cost and coordination needed, but doable', value: 3 },
+          { label: 'Significant cost — reversal damages relationships or wastes major resources', value: 2 },
+          { label: 'Practically irreversible — the damage cannot be undone', value: 1 }
+        ]
+      },
+      {
+        text: 'How many external dependencies lock in once you commit?',
+        subtext: 'Contracts, partnerships, public announcements, team restructuring — anything that creates inertia.',
+        options: [
+          { label: 'None — this is fully internal and self-contained', value: 4 },
+          { label: 'A few — one or two dependencies, manageable', value: 3 },
+          { label: 'Several — multiple stakeholders become locked in', value: 2 },
+          { label: 'Many — this triggers a chain of irreversible commitments', value: 1 }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'environment_phase',
+    label: 'Environment Phase',
+    shortLabel: 'PHASE',
+    icon: '🌊',
+    description: 'How mature is the environment this decision operates in?',
+    questions: [
+      {
+        text: 'What phase is your operating environment in right now?',
+        subtext: 'Crawl = early exploration, Walk = gaining traction, Run = scaling at speed.',
+        options: [
+          { label: 'Run — mature, scaling fast, speed is the competitive advantage', value: 4 },
+          { label: 'Walk — systems are stabilizing, iteration is productive', value: 3 },
+          { label: 'Crawl — still exploring, signals are noisy, fundamentals unclear', value: 2 },
+          { label: 'Pre-crawl — no established playbook, high ambiguity', value: 1 }
+        ]
+      },
+      {
+        text: 'How fast is the competitive landscape shifting around this decision?',
+        subtext: 'If competitors are moving, delay has a cost. If the market is stable, patience is cheaper.',
+        options: [
+          { label: 'Rapidly — windows close fast, first-mover advantage is real', value: 4 },
+          { label: 'Moderately — movement exists but timing pressure is manageable', value: 3 },
+          { label: 'Slowly — the landscape is relatively stable', value: 2 },
+          { label: 'Static — no external time pressure', value: 1 }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'signal_quality',
+    label: 'Signal Quality',
+    shortLabel: 'SIGNAL',
+    icon: '📡',
+    description: 'What quality of data are you operating on?',
+    questions: [
+      {
+        text: 'How reliable is the data informing this decision?',
+        subtext: 'First-party behavioral data vs. gut feeling vs. secondhand reports.',
+        options: [
+          { label: 'High-quality — first-party data, verified patterns, large sample', value: 4 },
+          { label: 'Adequate — reasonable data with some gaps, directionally sound', value: 3 },
+          { label: 'Weak — mostly anecdotal, small sample, unverified assumptions', value: 2 },
+          { label: 'Absent — flying blind, no meaningful data available', value: 1 }
+        ]
+      },
+      {
+        text: 'Have you independently verified the key assumptions behind this decision?',
+        subtext: 'Not "does the team agree?" but "has anyone stress-tested the premise?"',
+        options: [
+          { label: 'Yes — stress-tested with independent validation', value: 4 },
+          { label: 'Partially — some assumptions verified, others taken on trust', value: 3 },
+          { label: 'No — assumptions are inherited or consensus-based', value: 2 },
+          { label: 'No — I haven\'t identified the key assumptions yet', value: 1 }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'alignment_cost',
+    label: 'Alignment Cost',
+    shortLabel: 'ALIGN',
+    icon: '🤝',
+    description: 'How many people need to align, and how hard is that alignment?',
+    questions: [
+      {
+        text: 'How many stakeholders must be aligned for this decision to succeed?',
+        subtext: 'Not informed — aligned. Actively bought in and moving in the same direction.',
+        options: [
+          { label: 'Just me — autonomous decision', value: 4 },
+          { label: '2–3 people — small group, alignment is achievable', value: 3 },
+          { label: '4–8 people — cross-functional coordination required', value: 2 },
+          { label: '8+ people or executive sign-off — heavy alignment overhead', value: 1 }
+        ]
+      },
+      {
+        text: 'If you move forward without full alignment, what breaks?',
+        subtext: 'Relationships damaged, trust eroded, execution sabotaged — or nothing meaningful?',
+        options: [
+          { label: 'Nothing — others will adapt or are indifferent', value: 4 },
+          { label: 'Minor friction — fixable with a conversation afterward', value: 3 },
+          { label: 'Real damage — trust or relationships take a hit', value: 2 },
+          { label: 'Critical failure — the decision becomes technically reversible but practically locked', value: 1 }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'tradeoff_visibility',
+    label: 'Trade-off Visibility',
+    shortLabel: 'TRADE',
+    icon: '⚖️',
+    description: 'Can you name what this decision explicitly deprioritizes?',
+    questions: [
+      {
+        text: 'Can you name — with precision — what this decision is explicitly deprioritizing?',
+        subtext: '"We\'re choosing X over Y because Z." If you can\'t complete that sentence, the trade-off is invisible.',
+        options: [
+          { label: 'Yes — I can articulate exactly what I\'m giving up and why', value: 4 },
+          { label: 'Mostly — I know the general trade-off but haven\'t made it explicit', value: 3 },
+          { label: 'Vaguely — I sense there\'s a cost but can\'t name it precisely', value: 2 },
+          { label: 'No — I haven\'t thought about what this deprioritizes', value: 1 }
+        ]
+      },
+      {
+        text: 'Is the time pressure driving this decision real or artificial?',
+        subtext: 'Market-driven urgency vs. internal pressure, arbitrary deadlines, or ego.',
+        options: [
+          { label: 'Real — external market force with verifiable timing', value: 4 },
+          { label: 'Mostly real — legitimate pressure with some inflation', value: 3 },
+          { label: 'Mostly artificial — internal pressure masquerading as urgency', value: 2 },
+          { label: 'Artificial — no real deadline, speed is being used as a proxy for conviction', value: 1 }
+        ]
+      }
+    ]
+  }
+];
+
+function getPosture(score) {
+  if (score >= 17) return {
+    label: 'ITERATE',
+    color: 'var(--iterate-color)',
+    range: '17–20',
+    summary: 'Two-way door in a fast-moving environment with adequate signal. Moving faster is the right posture.',
+    detail: 'The risk of over-analyzing outweighs the risk of acting on imperfect information. Each iteration generates signal that improves the next decision.',
+    gain: 'Speed of learning. Compounding iteration advantage. Each cycle generates signal that improves the next decision.',
+    lose: 'The defensibility of having exhausted analysis before committing. If the decision fails publicly, the speed will be visible.',
+    action: 'Commit now. Set a 30-day review checkpoint. Document your hypothesis so you can learn from the outcome.'
+  };
+  if (score >= 13) return {
+    label: 'CALIBRATE',
+    color: 'var(--calibrate-color)',
+    range: '13–16',
+    summary: 'One or two conditions are misaligned. Clarify before committing.',
+    detail: 'The most common error at this score: treating a two-way door as one-way, or vice versa. Re-examine your door classification.',
+    gain: 'Reduced risk of misclassification. Better alignment between posture and actual conditions.',
+    lose: 'Speed. The calibration window has a cost — but it\'s cheaper than committing in the wrong posture.',
+    action: 'Identify which dimension scored lowest. Address that specific gap before proceeding. Do not re-analyze everything — target the weak point.'
+  };
+  if (score >= 9) return {
+    label: 'DELIBERATE',
+    color: 'var(--deliberate-color)',
+    range: '9–12',
+    summary: 'The conditions for speed are not present. Deliberation is the correct posture.',
+    detail: 'The analysis cost is lower than the reversal cost. Deliberation here is not caution — it is the correct posture given the conditions.',
+    gain: 'Protection against irreversible error. A defensible decision record if the outcome is challenged.',
+    lose: 'Timing advantage. Whoever is moving faster with less information may capture the window first.',
+    action: 'Gather the specific data you\'re missing. Set a deadline for deliberation — open-ended analysis is its own failure mode.'
+  };
+  return {
+    label: 'PAUSE',
+    color: 'var(--pause-color)',
+    range: '5–8',
+    summary: 'The conditions for commitment have not been met.',
+    detail: 'Not proceeding is itself a decision. The signal is too weak, the alignment too costly, or the trade-offs too invisible to commit responsibly.',
+    gain: 'Avoidance of a potentially catastrophic misclassification. Time to identify what would need to change.',
+    lose: 'Any momentum. The longer you pause, the harder restarting becomes. But a bad commitment is worse.',
+    action: 'Identify what would need to change to move into DELIBERATE range. Write it down. Revisit in 2 weeks with fresh signal.'
+  };
+}
+
+function getPillarVerdict(score) {
+  if (score >= 7) return { label: 'STRONG', color: 'var(--iterate-color)' };
+  if (score >= 5) return { label: 'ADEQUATE', color: 'var(--calibrate-color)' };
+  if (score >= 3) return { label: 'WEAK', color: 'var(--deliberate-color)' };
+  return { label: 'CRITICAL', color: 'var(--pause-color)' };
+}
+
+// ─── COMPONENTS ───
+
+function NetflixLogo(props) {
+  var size = props.size || 28;
+  return React.createElement('span', {
+    style: {
+      fontFamily: 'var(--font-display)',
+      fontSize: size,
+      color: 'var(--netflix-red)',
+      letterSpacing: '2px',
+      lineHeight: 1
+    }
+  }, 'N');
+}
+
+function ProgressBar(props) {
+  var value = props.value || 0;
+  var max = props.max || 8;
+  var color = props.color || 'var(--netflix-red)';
+  var animated = props.animated !== false;
+  var pct = Math.round((value / max) * 100);
+
+  return React.createElement('div', {
+    style: {
+      width: '100%',
+      height: 6,
+      background: 'rgba(255,255,255,0.08)',
+      borderRadius: 3,
+      overflow: 'hidden',
+      position: 'relative'
+    }
+  },
+    React.createElement('div', {
+      style: {
+        width: pct + '%',
+        height: '100%',
+        background: color,
+        borderRadius: 3,
+        transition: animated ? 'width 1s cubic-bezier(0.16, 1, 0.3, 1)' : 'none',
+        animation: animated ? 'barFill 1s cubic-bezier(0.16, 1, 0.3, 1)' : 'none'
+      }
+    })
+  );
+}
+
+// ─── MAIN APP ───
+function App() {
+  var stateStep = useState('home');
+  var step = stateStep[0];
+  var setStep = stateStep[1];
+
+  var stateContext = useState('');
+  var context = stateContext[0];
+  var setContext = stateContext[1];
+
+  var stateAnswers = useState({});
+  var answers = stateAnswers[0];
+  var setAnswers = stateAnswers[1];
+
+  var stateCurrentPillar = useState(0);
+  var currentPillar = stateCurrentPillar[0];
+  var setCurrentPillar = stateCurrentPillar[1];
+
+  var stateCurrentQuestion = useState(0);
+  var currentQuestion = stateCurrentQuestion[0];
+  var setCurrentQuestion = stateCurrentQuestion[1];
+
+  var stateShowResults = useState(false);
+  var showResults = stateShowResults[0];
+  var setShowResults = stateShowResults[1];
+
+  var stateExporting = useState(false);
+  var exporting = stateExporting[0];
+  var setExporting = stateExporting[1];
+
+  var contentRef = useRef(null);
+
+  // Calculate scores
+  function calcScores() {
+    var pillarScores = {};
+    var total = 0;
+    PILLAR_CONFIG.forEach(function(p) {
+      var score = 0;
+      p.questions.forEach(function(q, qi) {
+        var key = p.id + '_' + qi;
+        if (answers[key] !== undefined) {
+          score += answers[key];
+        }
+      });
+      pillarScores[p.id] = score;
+      total += score;
+    });
+    return { pillarScores: pillarScores, total: total };
+  }
+
+  function handleAnswer(pillarId, questionIndex, value) {
+    var key = pillarId + '_' + questionIndex;
+    var newAnswers = Object.assign({}, answers);
+    newAnswers[key] = value;
+    setAnswers(newAnswers);
+
+    var pillar = PILLAR_CONFIG[currentPillar];
+    if (currentQuestion < pillar.questions.length - 1) {
+      setTimeout(function() { setCurrentQuestion(currentQuestion + 1); }, 300);
+    } else if (currentPillar < PILLAR_CONFIG.length - 1) {
+      setTimeout(function() {
+        setCurrentPillar(currentPillar + 1);
+        setCurrentQuestion(0);
+      }, 400);
+    } else {
+      setTimeout(function() { setStep('results'); }, 500);
+    }
+  }
+
+  function resetEngine() {
+    setStep('home');
+    setContext('');
+    setAnswers({});
+    setCurrentPillar(0);
+    setCurrentQuestion(0);
+    setShowResults(false);
+  }
+
+  // ─── PNG EXPORT ───
+  function exportPNG() {
+    setExporting(true);
+    try {
+      var scores = calcScores();
+      var posture = getPosture(scores.total);
+      var canvas = document.createElement('canvas');
+      var W = 1200;
+      var scale = 2;
+      canvas.width = W * scale;
+
+      // Estimate height
+      var H = 2200;
+      canvas.height = H * scale;
+      var ctx = canvas.getContext('2d');
+      ctx.scale(scale, scale);
+
+      // Helper functions
+      function roundRect(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        ctx.arcTo(x, y + h, x, y, r);
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+      }
+
+      function drawBar(x, y, w, h, pct, color) {
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        roundRect(x, y, w, h, h / 2);
+        ctx.fill();
+        if (pct > 0) {
+          ctx.fillStyle = color;
+          roundRect(x, y, w * pct, h, h / 2);
+          ctx.fill();
+        }
+      }
+
+      var PAD = 60;
+      var cw = W - PAD * 2;
+      var cy = 0;
+
+      // Background
+      ctx.fillStyle = '#141414';
+      ctx.fillRect(0, 0, W, H);
+
+      // Top red accent line
+      ctx.fillStyle = '#E50914';
+      ctx.fillRect(0, 0, W, 4);
+      cy = 40;
+
+      // Header
+      ctx.fillStyle = '#E50914';
+      ctx.font = 'bold 52px "Bebas Neue", sans-serif';
+      ctx.fillText('N', PAD, cy + 46);
+
+      ctx.fillStyle = '#808080';
+      ctx.font = '500 13px "DM Sans", sans-serif';
+      ctx.fillText('ENGINE GALLERY  No. 005', PAD + 40, cy + 20);
+
+      ctx.fillStyle = '#E5E5E5';
+      ctx.font = 'bold 13px "DM Sans", sans-serif';
+      ctx.fillText('THE DOOR TEST', PAD + 40, cy + 40);
+
+      // Date
+      var dateStr = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+      ctx.fillStyle = '#808080';
+      ctx.font = '400 12px "DM Sans", sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(dateStr, W - PAD, cy + 20);
+      ctx.textAlign = 'left';
+
+      cy += 70;
+
+      // Decision context
+      if (context) {
+        ctx.fillStyle = 'rgba(255,255,255,0.05)';
+        roundRect(PAD, cy, cw, 60, 8);
+        ctx.fill();
+        ctx.fillStyle = '#808080';
+        ctx.font = '600 10px "DM Sans", sans-serif';
+        ctx.fillText('DECISION CONTEXT', PAD + 20, cy + 22);
+        ctx.fillStyle = '#E5E5E5';
+        ctx.font = '400 13px "DM Sans", sans-serif';
+        var ctxText = context.length > 120 ? context.substring(0, 117) + '...' : context;
+        ctx.fillText(ctxText, PAD + 20, cy + 44);
+        cy += 80;
+      }
+
+      // Main score
+      var postureColors = { ITERATE: '#46D369', CALIBRATE: '#F5C518', DELIBERATE: '#E87C03', PAUSE: '#E50914' };
+      var pColor = postureColors[posture.label] || '#E50914';
+
+      ctx.fillStyle = 'rgba(255,255,255,0.03)';
+      roundRect(PAD, cy, cw, 200, 12);
+      ctx.fill();
+      ctx.strokeStyle = pColor;
+      ctx.lineWidth = 1;
+      roundRect(PAD, cy, cw, 200, 12);
+      ctx.stroke();
+
+      // Score circle
+      var circleX = PAD + 100;
+      var circleY = cy + 100;
+      ctx.beginPath();
+      ctx.arc(circleX, circleY, 55, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fill();
+      ctx.strokeStyle = pColor;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 42px "Bebas Neue", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(scores.total + '', circleX, circleY + 10);
+      ctx.fillStyle = '#808080';
+      ctx.font = '400 12px "DM Sans", sans-serif';
+      ctx.fillText('/ 40', circleX, circleY + 28);
+      ctx.textAlign = 'left';
+
+      // Posture label
+      ctx.fillStyle = pColor;
+      ctx.font = 'bold 48px "Bebas Neue", sans-serif';
+      ctx.fillText(posture.label, PAD + 190, cy + 80);
+
+      ctx.fillStyle = '#B3B3B3';
+      ctx.font = '400 14px "DM Sans", sans-serif';
+      ctx.fillText('Score range: ' + posture.range, PAD + 190, cy + 105);
+
+      // Summary
+      ctx.fillStyle = '#E5E5E5';
+      ctx.font = '400 13px "DM Sans", sans-serif';
+      var summaryLines = wrapText(ctx, posture.summary, cw - 230);
+      summaryLines.forEach(function(line, i) {
+        ctx.fillText(line, PAD + 190, cy + 135 + i * 20);
+      });
+
+      cy += 225;
+
+      // Pillar breakdown
+      ctx.fillStyle = '#808080';
+      ctx.font = '600 11px "DM Sans", sans-serif';
+      ctx.fillText('DIMENSION BREAKDOWN', PAD, cy + 5);
+      cy += 25;
+
+      PILLAR_CONFIG.forEach(function(p, i) {
+        var pScore = scores.pillarScores[p.id] || 0;
+        var verdict = getPillarVerdict(pScore);
+        var barY = cy + i * 65;
+
+        ctx.fillStyle = 'rgba(255,255,255,0.03)';
+        roundRect(PAD, barY, cw, 55, 8);
+        ctx.fill();
+
+        ctx.fillStyle = '#E5E5E5';
+        ctx.font = '600 13px "DM Sans", sans-serif';
+        ctx.fillText(p.icon + '  ' + p.label, PAD + 16, barY + 22);
+
+        ctx.fillStyle = verdict.color;
+        ctx.font = '700 11px "DM Sans", sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(verdict.label + '  ' + pScore + '/8', W - PAD - 16, barY + 22);
+        ctx.textAlign = 'left';
+
+        drawBar(PAD + 16, barY + 34, cw - 32, 8, pScore / 8, verdict.color);
+      });
+
+      cy += PILLAR_CONFIG.length * 65 + 20;
+
+      // Trade-offs
+      ctx.fillStyle = '#808080';
+      ctx.font = '600 11px "DM Sans", sans-serif';
+      ctx.fillText('STRUCTURAL TRADE-OFFS', PAD, cy + 5);
+      cy += 25;
+
+      var halfW = (cw - 20) / 2;
+
+      // Gain box
+      ctx.fillStyle = 'rgba(70,211,105,0.06)';
+      roundRect(PAD, cy, halfW, 120, 8);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(70,211,105,0.2)';
+      ctx.lineWidth = 1;
+      roundRect(PAD, cy, halfW, 120, 8);
+      ctx.stroke();
+
+      ctx.fillStyle = '#46D369';
+      ctx.font = '700 11px "DM Sans", sans-serif';
+      ctx.fillText('▲  YOU GAIN', PAD + 16, cy + 24);
+      ctx.fillStyle = '#E5E5E5';
+      ctx.font = '400 12px "DM Sans", sans-serif';
+      var gainLines = wrapText(ctx, posture.gain, halfW - 32);
+      gainLines.forEach(function(line, i) {
+        ctx.fillText(line, PAD + 16, cy + 46 + i * 18);
+      });
+
+      // Lose box
+      var loseX = PAD + halfW + 20;
+      ctx.fillStyle = 'rgba(229,9,20,0.06)';
+      roundRect(loseX, cy, halfW, 120, 8);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(229,9,20,0.2)';
+      ctx.lineWidth = 1;
+      roundRect(loseX, cy, halfW, 120, 8);
+      ctx.stroke();
+
+      ctx.fillStyle = '#E50914';
+      ctx.font = '700 11px "DM Sans", sans-serif';
+      ctx.fillText('▼  YOU LOSE', loseX + 16, cy + 24);
+      ctx.fillStyle = '#E5E5E5';
+      ctx.font = '400 12px "DM Sans", sans-serif';
+      var loseLines = wrapText(ctx, posture.lose, halfW - 32);
+      loseLines.forEach(function(line, i) {
+        ctx.fillText(line, loseX + 16, cy + 46 + i * 18);
+      });
+
+      cy += 145;
+
+      // Priority action
+      ctx.fillStyle = 'rgba(255,255,255,0.03)';
+      roundRect(PAD, cy, cw, 80, 8);
+      ctx.fill();
+      ctx.strokeStyle = pColor;
+      ctx.lineWidth = 1;
+      roundRect(PAD, cy, cw, 80, 8);
+      ctx.stroke();
+
+      ctx.fillStyle = pColor;
+      ctx.font = '700 11px "DM Sans", sans-serif';
+      ctx.fillText('⚡  PRIORITY ACTION', PAD + 16, cy + 24);
+      ctx.fillStyle = '#E5E5E5';
+      ctx.font = '400 13px "DM Sans", sans-serif';
+      var actionLines = wrapText(ctx, posture.action, cw - 32);
+      actionLines.forEach(function(line, i) {
+        ctx.fillText(line, PAD + 16, cy + 48 + i * 20);
+      });
+
+      cy += 110;
+
+      // Failure mode warning
+      ctx.fillStyle = 'rgba(229,9,20,0.06)';
+      roundRect(PAD, cy, cw, 90, 8);
+      ctx.fill();
+      ctx.fillStyle = '#E50914';
+      ctx.font = '700 11px "DM Sans", sans-serif';
+      ctx.fillText('⚠  FAILURE MODE: THE MISCLASSIFIED DOOR', PAD + 16, cy + 24);
+      ctx.fillStyle = '#B3B3B3';
+      ctx.font = '400 12px "DM Sans", sans-serif';
+      var warningText = 'Speed used as a proxy for conviction. A decision that was technically reversible but practically locked because key relationships were damaged in the process.';
+      var warnLines = wrapText(ctx, warningText, cw - 32);
+      warnLines.forEach(function(line, i) {
+        ctx.fillText(line, PAD + 16, cy + 46 + i * 18);
+      });
+
+      cy += 120;
+
+      // Footer
+      ctx.fillStyle = 'rgba(255,255,255,0.05)';
+      ctx.fillRect(PAD, cy, cw, 1);
+      cy += 20;
+
+      ctx.fillStyle = '#808080';
+      ctx.font = '400 11px "DM Sans", sans-serif';
+      ctx.fillText('Based on interview with Emanuele Andreoli — Account Executive, Netflix Ads', PAD, cy + 5);
+      ctx.fillText('Extracted and systematised by Gianluca Di Stefano  •  theenginegallery.com', PAD, cy + 22);
+
+      cy += 50;
+
+      // Trim canvas
+      var finalH = cy;
+      var trimmedCanvas = document.createElement('canvas');
+      trimmedCanvas.width = W * scale;
+      trimmedCanvas.height = finalH * scale;
+      var tctx = trimmedCanvas.getContext('2d');
+      tctx.drawImage(canvas, 0, 0, W * scale, finalH * scale, 0, 0, W * scale, finalH * scale);
+
+      var dataUrl = trimmedCanvas.toDataURL('image/png');
+      var link = document.createElement('a');
+      link.download = 'The_Door_Test_Report_Andreoli.png';
+      link.href = dataUrl;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (e) {
+      alert('Export failed: ' + e.message);
+    }
+    setExporting(false);
+  }
+
+  function wrapText(ctx, text, maxWidth) {
+    var words = text.split(' ');
+    var lines = [];
+    var line = '';
+    words.forEach(function(word) {
+      var test = line ? line + ' ' + word : word;
+      if (ctx.measureText(test).width > maxWidth && line) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = test;
+      }
+    });
+    if (line) lines.push(line);
+    return lines;
+  }
+
+  // ─── RENDER SCREENS ───
+
+  // HOME
+  if (step === 'home') {
+    return React.createElement('div', {
+      style: {
+        minHeight: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '40px 20px',
+        position: 'relative',
+        overflow: 'hidden'
+      }
+    },
+      // Background gradient
+      React.createElement('div', {
+        style: {
+          position: 'absolute',
+          top: 0, left: 0, right: 0, bottom: 0,
+          background: 'radial-gradient(ellipse at 50% 0%, rgba(229,9,20,0.15) 0%, transparent 60%)',
+          pointerEvents: 'none'
+        }
+      }),
+      // Scanline effect
+      React.createElement('div', {
+        style: {
+          position: 'absolute',
+          top: 0, left: 0, right: 0,
+          height: '100px',
+          background: 'linear-gradient(180deg, rgba(229,9,20,0.03) 0%, transparent 100%)',
+          animation: 'scanline 4s linear infinite',
+          pointerEvents: 'none',
+          opacity: 0.5
+        }
+      }),
+      // Content
+      React.createElement('div', {
+        className: 'fade-in-up',
+        style: {
+          maxWidth: 600,
+          textAlign: 'center',
+          position: 'relative',
+          zIndex: 1
+        }
+      },
+        // Netflix N
+        React.createElement('div', {
+          style: {
+            fontFamily: 'var(--font-display)',
+            fontSize: 80,
+            color: 'var(--netflix-red)',
+            letterSpacing: '4px',
+            lineHeight: 1,
+            marginBottom: 8,
+            textShadow: '0 0 60px rgba(229,9,20,0.4)'
+          }
+        }, 'N'),
+        // Engine Gallery tag
+        React.createElement('div', {
+          style: {
+            fontSize: 11,
+            fontWeight: 600,
+            color: 'var(--netflix-gray)',
+            letterSpacing: '4px',
+            textTransform: 'uppercase',
+            marginBottom: 32
+          }
+        }, 'ENGINE GALLERY  •  No. 005'),
+        // Title
+        React.createElement('h1', {
+          style: {
+            fontFamily: 'var(--font-display)',
+            fontSize: 72,
+            color: 'var(--netflix-white)',
+            letterSpacing: '6px',
+            lineHeight: 0.95,
+            marginBottom: 16
+          }
+        }, 'THE DOOR', React.createElement('br'), 'TEST'),
+        // Subtitle
+        React.createElement('p', {
+          style: {
+            fontSize: 16,
+            color: 'var(--netflix-light-gray)',
+            lineHeight: 1.6,
+            maxWidth: 480,
+            margin: '0 auto 12px'
+          }
+        }, 'A reversibility filter for decisions in fast-moving environments.'),
+        React.createElement('p', {
+          style: {
+            fontSize: 13,
+            color: 'var(--netflix-gray)',
+            lineHeight: 1.5,
+            maxWidth: 420,
+            margin: '0 auto 40px'
+          }
+        }, 'Before determining how much to analyze, classify the type of decision you are facing.'),
+        // CTA
+        React.createElement('button', {
+          onClick: function() { setStep('context'); },
+          style: {
+            fontFamily: 'var(--font-body)',
+            fontSize: 16,
+            fontWeight: 700,
+            color: 'var(--netflix-white)',
+            background: 'var(--netflix-red)',
+            border: 'none',
+            padding: '16px 48px',
+            borderRadius: 4,
+            cursor: 'pointer',
+            letterSpacing: '1px',
+            transition: 'all 0.3s ease',
+            animation: 'pulseGlow 2s ease infinite'
+          },
+          onMouseOver: function(e) { e.target.style.background = 'var(--netflix-red-dark)'; },
+          onMouseOut: function(e) { e.target.style.background = 'var(--netflix-red)'; }
+        }, 'START DIAGNOSTIC'),
+        // Expert tag
+        React.createElement('div', {
+          style: {
+            marginTop: 48,
+            padding: '20px 28px',
+            background: 'rgba(255,255,255,0.03)',
+            borderRadius: 8,
+            border: '1px solid var(--netflix-border)',
+            textAlign: 'left',
+            display: 'inline-block'
+          }
+        },
+          React.createElement('div', {
+            style: { fontSize: 10, fontWeight: 600, color: 'var(--netflix-gray)', letterSpacing: '3px', marginBottom: 8, textTransform: 'uppercase' }
+          }, 'EXPERT'),
+          React.createElement('div', {
+            style: { fontSize: 18, fontWeight: 700, color: 'var(--netflix-white)', marginBottom: 4 }
+          }, 'Emanuele Andreoli'),
+          React.createElement('div', {
+            style: { fontSize: 13, color: 'var(--netflix-light-gray)' }
+          }, 'Account Executive, Netflix Ads'),
+          React.createElement('div', {
+            style: { fontSize: 12, color: 'var(--netflix-gray)', marginTop: 4 }
+          }, 'Formerly Amazon Ads  •  Programmatic Advertising & Big Tech Decision-Making')
+        )
+      )
+    );
+  }
+
+  // CONTEXT
+  if (step === 'context') {
+    return React.createElement('div', {
+      style: {
+        minHeight: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '40px 20px'
+      }
+    },
+      React.createElement('div', {
+        className: 'fade-in-up',
+        style: { maxWidth: 580, width: '100%' }
+      },
+        // Header
+        React.createElement('div', {
+          style: { marginBottom: 40 }
+        },
+          React.createElement('div', {
+            style: { fontSize: 10, fontWeight: 600, color: 'var(--netflix-red)', letterSpacing: '3px', marginBottom: 12 }
+          }, 'STEP 0 / 5'),
+          React.createElement('h2', {
+            style: { fontFamily: 'var(--font-display)', fontSize: 42, color: 'var(--netflix-white)', letterSpacing: '3px', marginBottom: 12 }
+          }, 'DECISION CONTEXT'),
+          React.createElement('p', {
+            style: { fontSize: 15, color: 'var(--netflix-light-gray)', lineHeight: 1.6 }
+          }, 'Describe the specific decision you\'re currently facing. The more concrete, the more useful the diagnostic.')
+        ),
+        // Textarea
+        React.createElement('textarea', {
+          value: context,
+          onChange: function(e) { setContext(e.target.value); },
+          placeholder: 'e.g., "Should we launch the new ad format with 70% of data validation complete, or wait another quarter for full signal?"',
+          style: {
+            width: '100%',
+            minHeight: 140,
+            padding: '20px',
+            background: 'var(--netflix-card)',
+            border: '1px solid var(--netflix-border)',
+            borderRadius: 8,
+            color: 'var(--netflix-text)',
+            fontSize: 15,
+            fontFamily: 'var(--font-body)',
+            lineHeight: 1.6,
+            resize: 'vertical',
+            outline: 'none',
+            transition: 'border-color 0.3s'
+          },
+          onFocus: function(e) { e.target.style.borderColor = 'var(--netflix-red)'; },
+          onBlur: function(e) { e.target.style.borderColor = 'var(--netflix-border)'; }
+        }),
+        // Buttons
+        React.createElement('div', {
+          style: { display: 'flex', gap: 12, marginTop: 24 }
+        },
+          React.createElement('button', {
+            onClick: function() { setStep('home'); },
+            style: {
+              fontFamily: 'var(--font-body)', fontSize: 14, fontWeight: 600, color: 'var(--netflix-light-gray)',
+              background: 'transparent', border: '1px solid var(--netflix-border)', padding: '14px 28px',
+              borderRadius: 4, cursor: 'pointer', transition: 'all 0.2s'
+            }
+          }, '← Back'),
+          React.createElement('button', {
+            onClick: function() { setStep('questions'); },
+            disabled: !context.trim(),
+            style: {
+              flex: 1,
+              fontFamily: 'var(--font-body)', fontSize: 14, fontWeight: 700, color: 'var(--netflix-white)',
+              background: context.trim() ? 'var(--netflix-red)' : 'var(--netflix-border)',
+              border: 'none', padding: '14px 28px', borderRadius: 4,
+              cursor: context.trim() ? 'pointer' : 'not-allowed',
+              transition: 'all 0.3s'
+            }
+          }, 'BEGIN EVALUATION →')
+        )
+      )
+    );
+  }
+
+  // QUESTIONS
+  if (step === 'questions') {
+    var pillar = PILLAR_CONFIG[currentPillar];
+    var question = pillar.questions[currentQuestion];
+    var totalQuestions = 0;
+    var completedQuestions = 0;
+    PILLAR_CONFIG.forEach(function(p, pi) {
+      p.questions.forEach(function(q, qi) {
+        totalQuestions++;
+        if (pi < currentPillar || (pi === currentPillar && qi < currentQuestion)) {
+          completedQuestions++;
+        }
+        var key = p.id + '_' + qi;
+        if (pi === currentPillar && qi === currentQuestion && answers[key] !== undefined) {
+          completedQuestions++;
+        }
+      });
+    });
+
+    var progress = (completedQuestions / totalQuestions) * 100;
+
+    return React.createElement('div', {
+      style: {
+        minHeight: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        padding: '0'
+      }
+    },
+      // Progress bar top
+      React.createElement('div', {
+        style: { position: 'fixed', top: 0, left: 0, right: 0, height: 3, background: 'rgba(255,255,255,0.05)', zIndex: 100 }
+      },
+        React.createElement('div', {
+          style: {
+            height: '100%', background: 'var(--netflix-red)',
+            width: progress + '%',
+            transition: 'width 0.5s cubic-bezier(0.16, 1, 0.3, 1)'
+          }
+        })
+      ),
+      // Header
+      React.createElement('div', {
+        style: {
+          padding: '20px 32px',
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          borderBottom: '1px solid rgba(255,255,255,0.05)'
+        }
+      },
+        React.createElement('div', {
+          style: { display: 'flex', alignItems: 'center', gap: 12 }
+        },
+          React.createElement(NetflixLogo, null),
+          React.createElement('span', {
+            style: { fontSize: 12, color: 'var(--netflix-gray)', letterSpacing: '2px', fontWeight: 600 }
+          }, 'THE DOOR TEST')
+        ),
+        React.createElement('div', {
+          style: { fontSize: 12, color: 'var(--netflix-gray)' }
+        }, 'Q' + (completedQuestions + 1) + ' / ' + totalQuestions)
+      ),
+      // Question content
+      React.createElement('div', {
+        style: {
+          flex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '40px 20px',
+          maxWidth: 700,
+          margin: '0 auto',
+          width: '100%'
+        }
+      },
+        React.createElement('div', {
+          key: pillar.id + '_' + currentQuestion,
+          className: 'fade-in-up',
+          style: { width: '100%' }
+        },
+          // Pillar badge
+          React.createElement('div', {
+            style: {
+              display: 'inline-flex', alignItems: 'center', gap: 8,
+              padding: '6px 14px',
+              background: 'rgba(229,9,20,0.1)',
+              border: '1px solid rgba(229,9,20,0.2)',
+              borderRadius: 20,
+              marginBottom: 24
+            }
+          },
+            React.createElement('span', null, pillar.icon),
+            React.createElement('span', {
+              style: { fontSize: 11, fontWeight: 700, color: 'var(--netflix-red)', letterSpacing: '2px' }
+            }, pillar.shortLabel)
+          ),
+          // Question
+          React.createElement('h2', {
+            style: {
+              fontFamily: 'var(--font-display)',
+              fontSize: 36,
+              color: 'var(--netflix-white)',
+              letterSpacing: '2px',
+              lineHeight: 1.1,
+              marginBottom: 12
+            }
+          }, question.text),
+          React.createElement('p', {
+            style: { fontSize: 14, color: 'var(--netflix-gray)', lineHeight: 1.6, marginBottom: 32 }
+          }, question.subtext),
+          // Options
+          React.createElement('div', {
+            style: { display: 'flex', flexDirection: 'column', gap: 10 }
+          },
+            question.options.map(function(opt, oi) {
+              var key = pillar.id + '_' + currentQuestion;
+              var isSelected = answers[key] === opt.value;
+              return React.createElement('button', {
+                key: oi,
+                onClick: function() { handleAnswer(pillar.id, currentQuestion, opt.value); },
+                style: {
+                  textAlign: 'left',
+                  padding: '18px 22px',
+                  background: isSelected ? 'rgba(229,9,20,0.12)' : 'var(--netflix-card)',
+                  border: isSelected ? '1px solid var(--netflix-red)' : '1px solid var(--netflix-border)',
+                  borderRadius: 8,
+                  color: 'var(--netflix-text)',
+                  fontSize: 14,
+                  fontFamily: 'var(--font-body)',
+                  lineHeight: 1.5,
+                  cursor: 'pointer',
+                  transition: 'all 0.2s ease',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 14
+                },
+                onMouseOver: function(e) {
+                  if (!isSelected) {
+                    e.currentTarget.style.background = 'var(--netflix-card-hover)';
+                    e.currentTarget.style.borderColor = 'rgba(229,9,20,0.4)';
+                  }
+                },
+                onMouseOut: function(e) {
+                  if (!isSelected) {
+                    e.currentTarget.style.background = 'var(--netflix-card)';
+                    e.currentTarget.style.borderColor = 'var(--netflix-border)';
+                  }
+                }
+              },
+                React.createElement('span', {
+                  style: {
+                    flexShrink: 0,
+                    width: 28, height: 28,
+                    borderRadius: '50%',
+                    border: isSelected ? '2px solid var(--netflix-red)' : '2px solid var(--netflix-border)',
+                    background: isSelected ? 'var(--netflix-red)' : 'transparent',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    fontSize: 12, color: 'white', fontWeight: 700,
+                    marginTop: 1,
+                    transition: 'all 0.2s'
+                  }
+                }, isSelected ? '✓' : (4 - oi) + ''),
+                React.createElement('span', null, opt.label)
+              );
+            })
+          )
+        )
+      )
+    );
+  }
+
+  // RESULTS
+  if (step === 'results') {
+    var scores = calcScores();
+    var posture = getPosture(scores.total);
+
+    return React.createElement('div', {
+      style: {
+        minHeight: '100vh',
+        padding: '0 0 60px 0',
+        position: 'relative'
+      }
+    },
+      // Top accent
+      React.createElement('div', {
+        style: { position: 'fixed', top: 0, left: 0, right: 0, height: 3, background: posture.color, zIndex: 100 }
+      }),
+      // Header bar
+      React.createElement('div', {
+        style: {
+          padding: '20px 32px',
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          borderBottom: '1px solid rgba(255,255,255,0.05)',
+          position: 'sticky', top: 0, background: 'rgba(20,20,20,0.95)', backdropFilter: 'blur(12px)', zIndex: 50
+        }
+      },
+        React.createElement('div', {
+          style: { display: 'flex', alignItems: 'center', gap: 12 }
+        },
+          React.createElement(NetflixLogo, null),
+          React.createElement('span', {
+            style: { fontSize: 12, color: 'var(--netflix-gray)', letterSpacing: '2px', fontWeight: 600 }
+          }, 'DECISION BRIEF')
+        ),
+        React.createElement('div', {
+          style: { display: 'flex', gap: 10 }
+        },
+          React.createElement('button', {
+            onClick: exportPNG,
+            disabled: exporting,
+            style: {
+              fontFamily: 'var(--font-body)', fontSize: 12, fontWeight: 700,
+              color: 'var(--netflix-white)', background: 'var(--netflix-red)',
+              border: 'none', padding: '10px 20px', borderRadius: 4, cursor: 'pointer',
+              letterSpacing: '1px', opacity: exporting ? 0.5 : 1
+            }
+          }, exporting ? 'EXPORTING...' : '↓ EXPORT PNG'),
+          React.createElement('button', {
+            onClick: resetEngine,
+            style: {
+              fontFamily: 'var(--font-body)', fontSize: 12, fontWeight: 600,
+              color: 'var(--netflix-light-gray)', background: 'transparent',
+              border: '1px solid var(--netflix-border)', padding: '10px 20px', borderRadius: 4, cursor: 'pointer'
+            }
+          }, '↻ NEW TEST')
+        )
+      ),
+      // Results content
+      React.createElement('div', {
+        ref: contentRef,
+        style: { maxWidth: 780, margin: '0 auto', padding: '40px 20px' }
+      },
+        // Context reminder
+        context ? React.createElement('div', {
+          className: 'fade-in-up',
+          style: {
+            padding: '16px 22px',
+            background: 'rgba(255,255,255,0.03)',
+            borderRadius: 8,
+            border: '1px solid rgba(255,255,255,0.06)',
+            marginBottom: 32
+          }
+        },
+          React.createElement('div', {
+            style: { fontSize: 10, fontWeight: 600, color: 'var(--netflix-gray)', letterSpacing: '3px', marginBottom: 6 }
+          }, 'DECISION CONTEXT'),
+          React.createElement('div', {
+            style: { fontSize: 14, color: 'var(--netflix-text)', lineHeight: 1.5 }
+          }, context)
+        ) : null,
+
+        // Main verdict card
+        React.createElement('div', {
+          className: 'fade-in-up',
+          style: {
+            padding: '48px 40px',
+            background: 'rgba(255,255,255,0.02)',
+            borderRadius: 12,
+            border: '1px solid ' + posture.color,
+            marginBottom: 32,
+            position: 'relative',
+            overflow: 'hidden',
+            animationDelay: '0.1s'
+          }
+        },
+          // Glow effect
+          React.createElement('div', {
+            style: {
+              position: 'absolute', top: 0, left: 0, right: 0, height: 120,
+              background: 'linear-gradient(180deg, ' + posture.color + '11 0%, transparent 100%)',
+              pointerEvents: 'none'
+            }
+          }),
+          React.createElement('div', {
+            style: { position: 'relative', display: 'flex', alignItems: 'center', gap: 36 }
+          },
+            // Score circle
+            React.createElement('div', {
+              style: {
+                width: 120, height: 120, borderRadius: '50%',
+                border: '3px solid ' + posture.color,
+                display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                flexShrink: 0,
+                background: 'rgba(0,0,0,0.3)',
+                animation: 'scoreReveal 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+                animationDelay: '0.3s',
+                opacity: 0
+              }
+            },
+              React.createElement('div', {
+                style: { fontFamily: 'var(--font-display)', fontSize: 48, color: 'var(--netflix-white)', lineHeight: 1 }
+              }, scores.total),
+              React.createElement('div', {
+                style: { fontSize: 12, color: 'var(--netflix-gray)', marginTop: 2 }
+              }, '/ 40')
+            ),
+            // Verdict text
+            React.createElement('div', null,
+              React.createElement('div', {
+                style: {
+                  fontFamily: 'var(--font-display)',
+                  fontSize: 64,
+                  color: posture.color,
+                  letterSpacing: '4px',
+                  lineHeight: 1
+                }
+              }, posture.label),
+              React.createElement('div', {
+                style: { fontSize: 12, color: 'var(--netflix-gray)', marginTop: 4, marginBottom: 12 }
+              }, 'Score range: ' + posture.range),
+              React.createElement('p', {
+                style: { fontSize: 15, color: 'var(--netflix-text)', lineHeight: 1.6, maxWidth: 450 }
+              }, posture.summary)
+            )
+          )
+        ),
+
+        // Pillar breakdown
+        React.createElement('div', {
+          style: { marginBottom: 32 }
+        },
+          React.createElement('div', {
+            style: { fontSize: 10, fontWeight: 600, color: 'var(--netflix-gray)', letterSpacing: '3px', marginBottom: 16 }
+          }, 'DIMENSION BREAKDOWN'),
+          PILLAR_CONFIG.map(function(p, i) {
+            var pScore = scores.pillarScores[p.id] || 0;
+            var verdict = getPillarVerdict(pScore);
+            return React.createElement('div', {
+              key: p.id,
+              className: 'fade-in-up',
+              style: {
+                padding: '18px 22px',
+                background: 'rgba(255,255,255,0.02)',
+                borderRadius: 8,
+                marginBottom: 8,
+                border: '1px solid rgba(255,255,255,0.04)',
+                animationDelay: (0.2 + i * 0.1) + 's'
+              }
+            },
+              React.createElement('div', {
+                style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }
+              },
+                React.createElement('div', {
+                  style: { display: 'flex', alignItems: 'center', gap: 10 }
+                },
+                  React.createElement('span', { style: { fontSize: 18 } }, p.icon),
+                  React.createElement('span', {
+                    style: { fontSize: 14, fontWeight: 600, color: 'var(--netflix-white)' }
+                  }, p.label)
+                ),
+                React.createElement('div', {
+                  style: { display: 'flex', alignItems: 'center', gap: 10 }
+                },
+                  React.createElement('span', {
+                    style: { fontSize: 11, fontWeight: 700, color: verdict.color, letterSpacing: '1px' }
+                  }, verdict.label),
+                  React.createElement('span', {
+                    style: { fontSize: 13, fontWeight: 600, color: 'var(--netflix-white)' }
+                  }, pScore + '/8')
+                )
+              ),
+              React.createElement(ProgressBar, { value: pScore, max: 8, color: verdict.color })
+            );
+          })
+        ),
+
+        // Trade-offs
+        React.createElement('div', {
+          style: { marginBottom: 32 }
+        },
+          React.createElement('div', {
+            style: { fontSize: 10, fontWeight: 600, color: 'var(--netflix-gray)', letterSpacing: '3px', marginBottom: 16 }
+          }, 'STRUCTURAL TRADE-OFFS'),
+          React.createElement('div', {
+            style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }
+          },
+            // Gain
+            React.createElement('div', {
+              className: 'fade-in-up',
+              style: {
+                padding: '22px',
+                background: 'rgba(70,211,105,0.04)',
+                borderRadius: 8,
+                border: '1px solid rgba(70,211,105,0.15)'
+              }
+            },
+              React.createElement('div', {
+                style: { fontSize: 11, fontWeight: 700, color: '#46D369', letterSpacing: '2px', marginBottom: 10 }
+              }, '▲ YOU GAIN'),
+              React.createElement('p', {
+                style: { fontSize: 13, color: 'var(--netflix-text)', lineHeight: 1.6 }
+              }, posture.gain)
+            ),
+            // Lose
+            React.createElement('div', {
+              className: 'fade-in-up',
+              style: {
+                padding: '22px',
+                background: 'rgba(229,9,20,0.04)',
+                borderRadius: 8,
+                border: '1px solid rgba(229,9,20,0.15)',
+                animationDelay: '0.1s'
+              }
+            },
+              React.createElement('div', {
+                style: { fontSize: 11, fontWeight: 700, color: '#E50914', letterSpacing: '2px', marginBottom: 10 }
+              }, '▼ YOU LOSE'),
+              React.createElement('p', {
+                style: { fontSize: 13, color: 'var(--netflix-text)', lineHeight: 1.6 }
+              }, posture.lose)
+            )
+          )
+        ),
+
+        // Priority action
+        React.createElement('div', {
+          className: 'fade-in-up',
+          style: {
+            padding: '24px',
+            background: 'rgba(255,255,255,0.02)',
+            borderRadius: 8,
+            border: '1px solid ' + posture.color,
+            marginBottom: 32
+          }
+        },
+          React.createElement('div', {
+            style: { fontSize: 11, fontWeight: 700, color: posture.color, letterSpacing: '2px', marginBottom: 10 }
+          }, '⚡ PRIORITY ACTION'),
+          React.createElement('p', {
+            style: { fontSize: 15, color: 'var(--netflix-white)', lineHeight: 1.6, fontWeight: 500 }
+          }, posture.action)
+        ),
+
+        // Failure mode
+        React.createElement('div', {
+          className: 'fade-in-up',
+          style: {
+            padding: '24px',
+            background: 'rgba(229,9,20,0.03)',
+            borderRadius: 8,
+            border: '1px solid rgba(229,9,20,0.15)',
+            marginBottom: 40
+          }
+        },
+          React.createElement('div', {
+            style: { fontSize: 11, fontWeight: 700, color: 'var(--netflix-red)', letterSpacing: '2px', marginBottom: 10 }
+          }, '⚠ FAILURE MODE: THE MISCLASSIFIED DOOR'),
+          React.createElement('p', {
+            style: { fontSize: 13, color: 'var(--netflix-light-gray)', lineHeight: 1.6, marginBottom: 12 }
+          }, 'The most dangerous error: misclassifying a one-way door as two-way. Moving fast in an ITERATE posture when alignment cost was never factored in — producing a decision that was technically reversible but practically locked because key relationships were damaged.'),
+          React.createElement('div', {
+            style: { fontSize: 12, color: 'var(--netflix-gray)', lineHeight: 1.6, fontStyle: 'italic' }
+          }, '"The most dangerous version: speed used as a proxy for conviction."')
+        ),
+
+        // Validity boundary
+        React.createElement('div', {
+          className: 'fade-in-up',
+          style: {
+            padding: '20px 22px',
+            background: 'rgba(255,255,255,0.02)',
+            borderRadius: 8,
+            border: '1px solid rgba(255,255,255,0.06)',
+            marginBottom: 40
+          }
+        },
+          React.createElement('div', {
+            style: { fontSize: 10, fontWeight: 600, color: 'var(--netflix-gray)', letterSpacing: '3px', marginBottom: 10 }
+          }, 'VALIDITY BOUNDARY'),
+          React.createElement('p', {
+            style: { fontSize: 13, color: 'var(--netflix-light-gray)', lineHeight: 1.6 }
+          }, 'This framework applies when the decision is real and present — not hypothetical — and when timing is a material variable. It applies less to compliance-mandated decisions, decisions where reversibility is externally defined, and pure strategic bets where door classification cannot be determined before committing. The crawl/walk/run lens is most relevant in early-stage or scaling environments.')
+        ),
+
+        // Footer
+        React.createElement('div', {
+          style: {
+            padding: '24px 0',
+            borderTop: '1px solid rgba(255,255,255,0.06)',
+            display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end',
+            flexWrap: 'wrap', gap: 12
+          }
+        },
+          React.createElement('div', null,
+            React.createElement('div', {
+              style: { fontSize: 12, color: 'var(--netflix-gray)', marginBottom: 4 }
+            }, 'Based on interview with Emanuele Andreoli — Account Executive, Netflix Ads'),
+            React.createElement('div', {
+              style: { fontSize: 12, color: 'var(--netflix-gray)' }
+            }, 'Extracted and systematised by Gianluca Di Stefano')
+          ),
+          React.createElement('div', {
+            style: { fontSize: 11, color: 'var(--netflix-gray)', letterSpacing: '1px' }
+          }, 'theenginegallery.com')
+        )
+      )
+    );
+  }
+
+  return null;
+}
+
+ReactDOM.render(React.createElement(App), document.getElementById('root'));
+</script>
+</body>
+</html>
